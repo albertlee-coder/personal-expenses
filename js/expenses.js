@@ -161,6 +161,10 @@ const mod = defineModule({
         </div>
         <span class="figure" id="cat-period-total"></span>
       </div>
+      <div class="seg cat-mode" role="group" aria-label="Period type" id="cat-mode">
+        <button type="button" data-mode="month" aria-pressed="true">Monthly</button>
+        <button type="button" data-mode="year" aria-pressed="false">Annual</button>
+      </div>
       <div class="filter-row">
         <div class="field">
           <label for="period">Period</label>
@@ -519,6 +523,9 @@ const renaming = { category: null, payment: null, location: null };    // item b
 const listMessage = { category: null, payment: null, location: null }; // { name, text } message shown under one item
 let selectedPeriod = todayString().slice(0, 7); // "2026-10" or "all"
 let selectedDay = null;     // "2026-10-16" when a calendar day is tapped
+// Expenses by category: "month" (uses selectedPeriod) or "year" (uses catYear); the choice is kept on this device
+let catMode = localStorage.getItem("superapp-cat-mode") === "year" ? "year" : "month";
+let catYear = todayString().slice(0, 4); // "2026" or "all"
 const openMonths = new Set([todayString().slice(0, 7)]); // months opened in the Recent expenses list; this month starts open
 const openDays = new Set(); // days opened in the Recent expenses list
 let monthsShown = 12;       // how many months the Recent expenses list shows
@@ -996,20 +1003,41 @@ $("plot").addEventListener("click", event => {
   if (!col) return;
   selectedPeriod = col.dataset.month;
   selectedDay = null;
+  setCatMode("month"); // a tapped month shows that month's categories
   render();
 });
-$("period").addEventListener("change", () => { selectedPeriod = $("period").value; selectedDay = null; render(); });
+$("period").addEventListener("change", () => {
+  if (catMode === "year") catYear = $("period").value;
+  else { selectedPeriod = $("period").value; selectedDay = null; }
+  render();
+});
+function setCatMode(mode) {
+  catMode = mode;
+  localStorage.setItem("superapp-cat-mode", mode);
+}
+$("cat-mode").addEventListener("click", event => {
+  const btn = event.target.closest("[data-mode]");
+  if (!btn || btn.dataset.mode === catMode) return;
+  setCatMode(btn.dataset.mode);
+  // Start on the year/month that matches what was shown
+  if (catMode === "year") catYear = selectedPeriod === "all" ? "all" : selectedPeriod.slice(0, 4);
+  render();
+});
 $("cat-post").addEventListener("change", () => { catPost = $("cat-post").value; render(); });
 
 function renderCategoryChart(expenses) {
-  // Period choices: all time, plus every month that has expenses, plus the current month
-  const monthsWithData = new Set(expenses.map(e => e.date.slice(0, 7)));
-  monthsWithData.add(todayString().slice(0, 7));
-  if (selectedPeriod !== "all") monthsWithData.add(selectedPeriod);
-  const options = [...monthsWithData].sort().reverse();
-  $("period").innerHTML = options.map(m => `<option value="${m}">${monthName(m)}</option>`).join("") +
+  document.querySelectorAll("#cat-mode [data-mode]").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.mode === catMode)));
+  // Period choices: every month (or year) that has expenses, plus the current one, plus all time
+  const keyLen = catMode === "year" ? 4 : 7;
+  const period = catMode === "year" ? catYear : selectedPeriod;
+  const withData = new Set(expenses.map(e => e.date.slice(0, keyLen)));
+  withData.add(todayString().slice(0, keyLen));
+  if (period !== "all") withData.add(period);
+  const options = [...withData].sort().reverse();
+  $("period").innerHTML = options.map(k => `<option value="${k}">${keyLen === 4 ? k : monthName(k)}</option>`).join("") +
     `<option value="all">All time</option>`;
-  $("period").value = selectedPeriod;
+  $("period").value = period;
 
   const postOpts = postFilterOptions(catPost);
   catPost = postOpts.value;
@@ -1017,7 +1045,7 @@ function renderCategoryChart(expenses) {
   $("cat-post").value = catPost;
   $("cat-post").closest(".field").hidden = !posts.rows.length && !catPost;
 
-  const inPeriod = (selectedPeriod === "all" ? expenses : expenses.filter(e => e.date.startsWith(selectedPeriod)))
+  const inPeriod = (period === "all" ? expenses : expenses.filter(e => e.date.startsWith(period)))
     .filter(e => matchesPost(e, catPost));
   const byCat = {};
   inPeriod.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + e.amount; });
@@ -1026,7 +1054,7 @@ function renderCategoryChart(expenses) {
   const biggest = rows.length ? rows[0][1] : 1;
 
   const postName = catPost === "none" ? "No post" : catPost ? (posts.get(catPost) || {}).name : "";
-  $("cat-period-label").textContent = (selectedPeriod === "all" ? "All time" : monthName(selectedPeriod)) + (postName ? " · " + postName : "");
+  $("cat-period-label").textContent = (period === "all" ? "All time" : catMode === "year" ? "Year " + period : monthName(period)) + (postName ? " · " + postName : "");
   $("cat-period-total").textContent = money.format(total);
   $("cat-empty").hidden = rows.length > 0;
   $("cat-empty").textContent = catPost ? "No expenses for this post in this period." : "No expenses in this period.";
